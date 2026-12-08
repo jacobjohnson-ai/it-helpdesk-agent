@@ -27,6 +27,42 @@ export const PROBLEMS = [
   ["New hire needs account and laptop", "New team member starts Monday and needs an account and laptop set up.", "", "medium"],
 ];
 
+// Non-IT requests that reach the same inbox; the triage step sorts these into their own categories.
+export const OTHER = {
+  general: [
+    ["Where do I find the holiday schedule?", "Looking for this year's office holiday schedule and can't find it on the intranet.", "", "low"],
+    ["How do I book the large conference room?", "Need to book the 4th floor conference room for a client visit next week.", "", "low"],
+    ["Request to update my job title", "My title changed last month but my email signature and directory still show the old one.", "", "low"],
+    ["Question about the new expense tool", "Not sure which category to use for client lunches in the new expense tool.", "", "low"],
+    ["Parking badge stopped working", "My garage badge isn't opening the gate since Monday.", "Tried both entrances", "medium"],
+  ],
+  sales: [
+    ["Interested in upgrading our plan", "We're a 40-person team and want to know what the next plan up includes.", "", "medium"],
+    ["Request for a product demo", "Our operations lead would like a live demo before we sign.", "", "medium"],
+    ["Pricing for adding 10 seats", "We're hiring and need a quote for 10 more seats this quarter.", "", "medium"],
+    ["Asking about an annual contract discount", "Is there a discount if we switch from monthly to annual billing?", "", "low"],
+  ],
+  billing: [
+    ["Charged twice this month", "Our card was charged twice for the same invoice on the 1st.", "Checked the bank statement", "high"],
+    ["Need a copy of last month's invoice", "Accounting needs a PDF of the November invoice for our records.", "", "low"],
+    ["Update the card on file", "Our company card expires this month; how do we update it?", "", "medium"],
+    ["Invoice shows the wrong company name", "The invoice is addressed to our old company name.", "", "low"],
+  ],
+  spam: [
+    ["Boost your SEO rankings today", "We can get your site to page one of Google in 30 days. Reply for pricing.", "", "low"],
+    ["Exclusive offer: cheap office supplies", "Limited-time bulk discount on printer paper and toner, click to order.", "", "low"],
+    ["You have won a gift card", "Congratulations, claim your $500 gift card by confirming your details.", "", "low"],
+  ],
+};
+
+// Weighted so technical stays the biggest share but not everything.
+const MIX = [["technical_issue", 50], ["general", 18], ["sales", 14], ["billing", 12], ["spam", 6]];
+export function pickCategory(rand = Math.random()) {
+  let r = rand * 100;
+  for (const [c, w] of MIX) { if ((r -= w) < 0) return c; }
+  return "technical_issue";
+}
+
 const PEOPLE = [
   ["Meagan Moore", "Sales"], ["Meagan Moore", "Sales"], ["Meagan Moore", "Sales"],
   ["Alicia Gomez", "Finance"], ["Priya Shah", "Finance"], ["Kevin Ortiz", "IT"], ["Tom Becker", "Operations"],
@@ -37,12 +73,17 @@ const PEOPLE = [
 
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
-export function makeIncoming() {
-  const [summary, details, tried, urgency] = pick(PROBLEMS);
+export function makeIncoming(avoid = []) {
+  const category = pickCategory();
+  const pool = category === "technical_issue" ? PROBLEMS : OTHER[category];
+  const fresh = pool.filter((p) => !avoid.some((a) => String(a || "").startsWith(p[0])));
+  const [summary, details, tried, urgency] = pick(fresh.length ? fresh : pool);
   const [name, department] = pick(PEOPLE);
   const score = urgency === "high" ? 7 + Math.floor(Math.random() * 3) : urgency === "low" ? 2 + Math.floor(Math.random() * 2) : 4 + Math.floor(Math.random() * 3);
-  return cleanTicket({ summary, details, steps_tried: tried, urgency, priority_score: score, requester_name: name, department,
+  const row = cleanTicket({ summary, details, steps_tried: tried, urgency, priority_score: score, requester_name: name, department,
     employee_id: "NW-" + (10000 + Math.floor(Math.random() * 90000)) }, "");
+  row.category = category;
+  return row;
 }
 
 function headers(env) {
@@ -64,7 +105,9 @@ export async function runIncoming(env) {
   if (!shouldFile()) return;
   const base = String(env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
   const h = headers(env);
-  const row = makeIncoming();
+  const r = await fetch(`${base}/rest/v1/tickets?order=created_at.desc&limit=6&select=summary`, { headers: h });
+  const recent = r.ok ? (await r.json()).map((t) => t.summary) : [];
+  const row = makeIncoming(recent);
   const p = await fetch(`${base}/rest/v1/profiles?full_name=ilike.${encodeURIComponent(row.name)}&role=eq.employee&select=id&limit=1`, { headers: h });
   const hit = p.ok ? (await p.json())[0] : null;
   if (hit) row.requester_id = hit.id;
