@@ -50,7 +50,18 @@ function headers(env) {
   return { "Content-Type": "application/json", apikey: key, ...(key.startsWith("sb_") ? {} : { Authorization: `Bearer ${key}` }) };
 }
 
+// Real help desks are busy on weekday mornings, quiet at night and on weekends.
+// The job runs every hour and only files a ticket some of the time, so daily counts vary.
+export function shouldFile(now = new Date(), rand = Math.random()) {
+  const et = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
+  const h = et.getHours(), weekend = et.getDay() === 0 || et.getDay() === 6;
+  let p = h >= 9 && h < 12 ? 0.7 : h >= 12 && h < 17 ? 0.5 : h >= 17 && h < 21 ? 0.15 : 0.04;
+  if (weekend) p *= 0.3;
+  return rand < p;
+}
+
 export async function runIncoming(env) {
+  if (!shouldFile()) return;
   const base = String(env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
   const h = headers(env);
   const row = makeIncoming();
